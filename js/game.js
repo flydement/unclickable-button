@@ -1,471 +1,423 @@
-(function () {
+(function (root) {
   "use strict";
 
+  const NS = (root.Unclickable = root.Unclickable || {});
+  const LEVELS = NS.LEVELS || [];
+  const AudioFX = NS.Audio;
+  const FX = NS.FX;
+
+  // DOM refs
   const stage = document.getElementById("stage");
+  const stageContent = document.getElementById("stageContent");
   const narrator = document.getElementById("narrator");
+  const narratorFace = document.getElementById("narratorFace");
   const levelBadge = document.getElementById("levelBadge");
+  const levelTitleFooter = document.getElementById("levelTitleFooter");
+  const clearedSummary = document.getElementById("clearedSummary");
   const timeEl = document.getElementById("timeEl");
   const missEl = document.getElementById("missEl");
-  const levelSelect = document.getElementById("levelSelect");
+  const missChip = missEl.closest(".stat-chip");
+  const progressStrip = document.getElementById("progressStrip");
+  const achieveCount = document.getElementById("achieveCount");
+
+  const btnMap = document.getElementById("btnMap");
+  const btnHint = document.getElementById("btnHint");
+  const btnAchieve = document.getElementById("btnAchieve");
   const btnReset = document.getElementById("btnReset");
   const btnMute = document.getElementById("btnMute");
+  const btnNewRun = document.getElementById("btnNewRun");
+  const btnNextQuick = document.getElementById("btnNextQuick");
 
-  const STORE_KEY = "unclickable_btn_save_v1";
-  let save = { cleared: {}, bestSec: null, muted: false };
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        save = { cleared: parsed.cleared || {}, bestSec: parsed.bestSec || null, muted: !!parsed.muted };
-      }
-    }
-  } catch (e) {}
+  const hintBanner = document.getElementById("hintBanner");
+  const hintTag = document.getElementById("hintTag");
+  const hintContent = document.getElementById("hintContent");
+  const btnMoreHint = document.getElementById("btnMoreHint");
+  const btnCloseHint = document.getElementById("btnCloseHint");
 
-  function persistSave() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(save)); } catch (e) {}
-  }
+  const mapModal = document.getElementById("mapModal");
+  const achieveModal = document.getElementById("achieveModal");
+  const levelGrid = document.getElementById("levelGrid");
+  const achieveGrid = document.getElementById("achieveGrid");
+  const toastStack = document.getElementById("toastStack");
 
-  let audioCtx = null;
-  let muted = save.muted;
-  btnMute.textContent = muted ? "🔇" : "🔊";
+  const ACHIEVEMENTS = [
+    { id: "first_win", icon: "🎯", title: "初战告捷", desc: "成功点中任意 1 关的「确认」按钮" },
+    { id: "ad_buster", icon: "🧹", title: "广告克星", desc: "在第 2 关清空全部弹窗广告后再过关" },
+    { id: "eagle_eye", icon: "👀", title: "火眼金睛", desc: "第 3 关零失误一眼找出真正的「确认」" },
+    { id: "stubborn", icon: "🤡", title: "越挫越勇", desc: "单轮累计被按钮戏耍达到 15 次仍不放弃" },
+    { id: "boss_slayer", icon: "👑", title: "按钮终结者", desc: "在最终关击败 3 阶段 Boss「按钮之王」" },
+    { id: "all_clear", icon: "🗺", title: "十六关制霸", desc: "全部 16 个脑洞关卡均留有通关记录" },
+    { id: "no_hint", icon: "🧠", title: "反套路宗师", desc: "全程零提示从第 1 关一路打通全部关卡" },
+    { id: "speedrunner", icon: "⚡", title: "手速传说", desc: "90 秒内完成 16 关全程速通" }
+  ];
 
-  function tone(freq, dur, type) {
-    if (muted) return;
+  // Persistent Save (with v1 migration)
+  const STORE_V2 = "unclickable_btn_save_v2";
+  const STORE_V1 = "unclickable_btn_save_v1";
+  let save = {
+    cleared: {},
+    levelBest: {},
+    achievements: {},
+    bestSec: null,
+    muted: false
+  };
+
+  function loadSave() {
     try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const o = audioCtx.createOscillator();
-      const g = audioCtx.createGain();
-      o.type = type || "triangle";
-      o.frequency.setValueAtTime(freq, audioCtx.currentTime);
-      g.gain.setValueAtTime(0.06, audioCtx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
-      o.connect(g);
-      g.connect(audioCtx.destination);
-      o.start();
-      o.stop(audioCtx.currentTime + dur);
+      const rawV2 = localStorage.getItem(STORE_V2);
+      if (rawV2) {
+        const p = JSON.parse(rawV2);
+        if (p && typeof p === "object") {
+          save = {
+            cleared: p.cleared || {},
+            levelBest: p.levelBest || {},
+            achievements: p.achievements || {},
+            bestSec: typeof p.bestSec === "number" ? p.bestSec : null,
+            muted: !!p.muted
+          };
+          return;
+        }
+      }
+      const rawV1 = localStorage.getItem(STORE_V1);
+      if (rawV1) {
+        const old = JSON.parse(rawV1);
+        if (old && typeof old === "object") {
+          save.muted = !!old.muted;
+        }
+      }
     } catch (e) {}
   }
 
+  function persistSave() {
+    try { localStorage.setItem(STORE_V2, JSON.stringify(save)); } catch (e) {}
+  }
+
+  loadSave();
+  AudioFX.setMuted(save.muted);
+  btnMute.textContent = save.muted ? "🔇" : "🔊";
+
+  // Runtime state
   let levelIdx = 0;
   let misses = 0;
+  let hintsUsedRun = 0;
+  let currentHintTier = 0;
+  let runFromStart = true;
   let startTime = performance.now();
+  let levelStartTime = performance.now();
   let finishedAll = false;
+  let levelWon = false;
   let cleanups = [];
   let nextLevelTimer = null;
 
+  function sw() { return Math.max(280, stage.clientWidth || 800); }
+  function sh() { return Math.max(320, stage.clientHeight || 480); }
+
   function addCleanup(fn) { cleanups.push(fn); }
   function runCleanups() {
-    if (nextLevelTimer) { clearTimeout(nextLevelTimer); nextLevelTimer = null; }
+    if (nextLevelTimer) {
+      clearTimeout(nextLevelTimer);
+      nextLevelTimer = null;
+    }
     cleanups.forEach((fn) => { try { fn(); } catch (e) {} });
     cleanups = [];
   }
 
-  function sw() { return Math.max(300, stage.clientWidth || 800); }
-  function sh() { return Math.max(360, stage.clientHeight || 500); }
-
-  function addMiss(msg) {
-    misses++;
-    missEl.textContent = misses;
-    if (msg) narrator.textContent = msg;
-    tone(190, 0.1, "sawtooth");
+  function narrate(text, face) {
+    if (text) narrator.textContent = text;
+    if (face) {
+      narratorFace.textContent = face;
+      narratorFace.classList.remove("react");
+      void narratorFace.offsetWidth;
+      narratorFace.classList.add("react");
+    }
   }
 
-  function winLevel(msg) {
-    tone(587, 0.1, "triangle");
-    setTimeout(() => tone(880, 0.18, "triangle"), 100);
-    narrator.textContent = msg || "居然真的被你点到了！准备下一关…";
-    save.cleared[levelIdx] = true;
+  function showToast(icon, title) {
+    const el = document.createElement("div");
+    el.className = "toast-item";
+    el.innerHTML = `<span>${icon}</span><span>解锁成就：${title}</span>`;
+    toastStack.appendChild(el);
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  function unlockAchievement(id) {
+    if (save.achievements[id]) return;
+    const def = ACHIEVEMENTS.find((a) => a.id === id);
+    if (!def) return;
+    save.achievements[id] = true;
     persistSave();
-    populateSelect();
+    updateAchieveCounter();
+    AudioFX.achieve();
+    showToast(def.icon, def.title);
+  }
+
+  function updateAchieveCounter() {
+    const count = Object.keys(save.achievements).length;
+    achieveCount.textContent = `${count}/${ACHIEVEMENTS.length}`;
+  }
+
+  function updateProgressUI() {
+    progressStrip.innerHTML = "";
+    let clearedCount = 0;
+    LEVELS.forEach((lv, i) => {
+      const isCleared = !!save.cleared[lv.id];
+      if (isCleared) clearedCount++;
+      const dot = document.createElement("button");
+      dot.className = "prog-dot" + (isCleared ? " cleared" : "") + (i === levelIdx ? " current" : "");
+      dot.title = `第 ${i + 1} 关 · ${lv.name}${isCleared ? " (已通关)" : ""}`;
+      dot.setAttribute("aria-label", dot.title);
+      dot.addEventListener("click", () => {
+        if (i !== levelIdx) {
+          runFromStart = false;
+          loadLevel(i);
+        }
+      });
+      progressStrip.appendChild(dot);
+    });
+    clearedSummary.textContent = `已通关 ${clearedCount} / ${LEVELS.length}`;
+    if (clearedCount >= LEVELS.length) {
+      unlockAchievement("all_clear");
+    }
+  }
+
+  function addMiss(msg, x, y, floatLabel) {
+    if (levelWon || finishedAll) return;
+    misses++;
+    missEl.textContent = String(misses);
+    if (missChip) {
+      missChip.classList.remove("bump");
+      void missChip.offsetWidth;
+      missChip.classList.add("bump");
+    }
+    if (msg) narrate(msg, "🤣");
+    AudioFX.miss();
+    FX.shake();
+    if (typeof x === "number" && typeof y === "number") {
+      FX.ripple(x, y);
+      FX.floatText(x, y - 10, floatLabel || "被耍 +1", "miss");
+    }
+    if (misses >= 15) {
+      unlockAchievement("stubborn");
+    }
+  }
+
+  function hideHint() {
+    hintBanner.classList.add("hidden");
+    currentHintTier = 0;
+  }
+
+  function showHint(tier) {
+    const lv = LEVELS[levelIdx];
+    if (!lv || !lv.hints || !lv.hints.length) return;
+    const clampedTier = Math.min(tier, lv.hints.length);
+    if (currentHintTier === 0) hintsUsedRun++;
+    currentHintTier = clampedTier;
+    hintTag.textContent = `提示 ${clampedTier}/${lv.hints.length}`;
+    hintContent.textContent = lv.hints[clampedTier - 1];
+    btnMoreHint.classList.toggle("hidden", clampedTier >= lv.hints.length);
+    hintBanner.classList.remove("hidden");
+    AudioFX.click();
+  }
+
+  function computeRank(sec, missCount) {
+    if (sec <= 75 && missCount <= 3) return { rank: "S+", title: "反套路天花板" };
+    if (sec <= 115 && missCount <= 8) return { rank: "S", title: "按钮驯兽师" };
+    if (sec <= 180 && missCount <= 18) return { rank: "A", title: "机智拆弹专家" };
+    if (missCount <= 30) return { rank: "B", title: "顽强点击战士" };
+    return { rank: "C", title: "快乐受气包勇者" };
+  }
+
+  function showVictoryScreen() {
+    finishedAll = true;
+    hideHint();
+    btnNextQuick.classList.add("hidden");
+    AudioFX.grandWin();
+    FX.confetti(sw() * 0.3, sh() * 0.35, 32);
+    FX.confetti(sw() * 0.7, sh() * 0.35, 32);
+
+    const totalSec = Number(((performance.now() - startTime) / 1000).toFixed(1));
+    const isBest = runFromStart && (!save.bestSec || totalSec < save.bestSec);
+    if (isBest) {
+      save.bestSec = totalSec;
+      persistSave();
+    }
+    if (runFromStart && hintsUsedRun === 0) unlockAchievement("no_hint");
+    if (runFromStart && totalSec <= 90) unlockAchievement("speedrunner");
+
+    const { rank, title } = computeRank(totalSec, misses);
+    const bestNote = isBest
+      ? "🏆 刷新全程最快纪录！"
+      : (save.bestSec ? `历史最快全程 ${save.bestSec.toFixed(1)}s` : "挑战「全新速通」刷新最快纪录！");
+
+    stageContent.innerHTML = `
+      <div class="victory-card">
+        <div class="victory-rank">${rank}</div>
+        <h2>🎉 全部 ${LEVELS.length} 关通关！</h2>
+        <div class="victory-title-badge">获得称号：${title}</div>
+        <div class="victory-stats">
+          <div class="v-stat"><small>累计用时</small><strong>${totalSec.toFixed(1)}s</strong></div>
+          <div class="v-stat"><small>被耍次数</small><strong>${misses} 次</strong></div>
+          <div class="v-stat"><small>使用提示</small><strong>${hintsUsedRun} 次</strong></div>
+          <div class="v-stat"><small>已获成就</small><strong>${Object.keys(save.achievements).length}/${ACHIEVEMENTS.length}</strong></div>
+        </div>
+        <p style="font-size:13px;color:#475569;font-weight:700;">${bestNote}</p>
+        <div class="victory-actions">
+          <button class="target-btn green static-btn" id="replayAll">🔄 再来一轮速通</button>
+          <button class="target-btn blue static-btn" id="copyScore">📋 复制战绩</button>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("replayAll").addEventListener("click", () => startNewRun());
+    document.getElementById("copyScore").addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      const summary = `🎯 我通关了《偏不让你点到》全部 ${LEVELS.length} 关！\n评级：${rank}（${title}）｜用时：${totalSec.toFixed(1)}s｜被耍：${misses} 次｜提示：${hintsUsedRun} 次`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(summary).then(() => {
+          btn.textContent = "✅ 已复制到剪贴板";
+          setTimeout(() => { btn.textContent = "📋 复制战绩"; }, 1800);
+        }).catch(() => {
+          btn.textContent = "已生成战绩";
+        });
+      } else {
+        btn.textContent = "已生成战绩";
+      }
+    });
+  }
+
+  function winLevel(msg, x, y) {
+    if (levelWon) return;
+    levelWon = true;
+    const lv = LEVELS[levelIdx];
+    const clearSec = Number(((performance.now() - levelStartTime) / 1000).toFixed(1));
+    save.cleared[lv.id] = true;
+    if (!save.levelBest[lv.id] || clearSec < save.levelBest[lv.id]) {
+      save.levelBest[lv.id] = clearSec;
+    }
+    persistSave();
+    unlockAchievement("first_win");
+    updateProgressUI();
+
+    AudioFX.win();
+    FX.winFlash();
+    const cx = typeof x === "number" ? x : sw() * 0.5;
+    const cy = typeof y === "number" ? y : sh() * 0.5;
+    FX.confetti(cx, cy, 28);
+    FX.floatText(cx, cy - 18, `过关! ${clearSec}s`, "good");
+    narrate(msg || "居然真的被你点到了！准备下一关…", "🎉");
     runCleanups();
+
     if (levelIdx < LEVELS.length - 1) {
+      btnNextQuick.classList.remove("hidden");
       nextLevelTimer = setTimeout(() => {
         nextLevelTimer = null;
         loadLevel(levelIdx + 1);
-      }, 650);
+      }, 900);
     } else {
-      finishedAll = true;
-      const totalSec = Number(((performance.now() - startTime) / 1000).toFixed(1));
-      const isBest = !save.bestSec || totalSec < save.bestSec;
-      if (isBest) { save.bestSec = totalSec; persistSave(); }
-      const bestText = isBest ? "🏆 刷新最快通关纪录！" : `（历史最快 ${save.bestSec.toFixed(1)} 秒）`;
-      stage.innerHTML = `<div class="victory-card">
-        <h2>🎉 10 关全部通关！</h2>
-        <p>你一共用时 <strong>${totalSec.toFixed(1)} 秒</strong>，被按钮戏耍了 <strong>${misses} 次</strong>，${bestText}</p>
-        <button class="target-btn green" style="position:static" id="replayAll">再来一轮</button>
-      </div>`;
-      document.getElementById("replayAll").addEventListener("click", () => {
-        misses = 0;
-        missEl.textContent = "0";
-        startTime = performance.now();
-        finishedAll = false;
-        loadLevel(0);
-      });
+      nextLevelTimer = setTimeout(() => {
+        nextLevelTimer = null;
+        showVictoryScreen();
+      }, 750);
     }
-  }
-
-  const LEVELS = [
-    {
-      name: "第 1 关 · 害羞的按钮",
-      setup() {
-        narrator.textContent = "第 1 关：这个按钮有点怕生，指针一靠近就想溜（试着把它逼到角落）。";
-        const btn = document.createElement("button");
-        btn.className = "target-btn";
-        btn.textContent = "确认";
-        let x = Math.round(sw() * 0.42), y = Math.round(sh() * 0.44);
-        btn.style.left = x + "px";
-        btn.style.top = y + "px";
-        stage.appendChild(btn);
-
-        const onMove = (e) => {
-          const r = stage.getBoundingClientRect();
-          const mx = e.clientX - r.left;
-          const my = e.clientY - r.top;
-          const bx = x + btn.offsetWidth / 2;
-          const by = y + btn.offsetHeight / 2;
-          const dx = bx - mx, dy = by - my;
-          const d = Math.hypot(dx, dy);
-          if (d < 105 && d > 1) {
-            x = Math.max(12, Math.min(sw() - btn.offsetWidth - 12, x + (dx / d) * 38));
-            y = Math.max(12, Math.min(sh() - btn.offsetHeight - 12, y + (dy / d) * 38));
-            btn.style.left = x + "px";
-            btn.style.top = y + "px";
-          }
-        };
-        stage.addEventListener("pointermove", onMove);
-        addCleanup(() => stage.removeEventListener("pointermove", onMove));
-        btn.addEventListener("click", () => winLevel("逼到墙角一击命中！"));
-      }
-    },
-    {
-      name: "第 2 关 · 广告大军",
-      setup() {
-        narrator.textContent = "第 2 关：糟糕，弹窗广告把按钮埋在底下了！关掉它们吧。";
-        const cx = Math.round(sw() * 0.5);
-        const cy = Math.round(sh() * 0.45);
-        const real = document.createElement("button");
-        real.className = "target-btn green";
-        real.textContent = "确认";
-        real.style.left = Math.max(16, cx - 44) + "px";
-        real.style.top = cy + "px";
-        real.addEventListener("click", () => winLevel("清完广告终于点到了！"));
-        stage.appendChild(real);
-
-        const ads = [
-          "恭喜你成为第 9999 位点击空气的用户！",
-          "震惊！99% 的人都点不到下面那个按钮",
-          "系统提示：这个 × 真的是关闭键",
-          "限时福利：再多看一眼广告（并不）",
-          "友情提醒：按钮就在这堆弹窗下面"
-        ];
-        ads.forEach((txt, i) => {
-          const ad = document.createElement("div");
-          ad.className = "popup-ad";
-          const left = Math.max(8, Math.min(sw() - 228, cx - 110 + (i - 2) * 26));
-          const top = Math.max(12, Math.min(sh() - 120, cy - 55 + (i % 3) * 24));
-          ad.style.left = left + "px";
-          ad.style.top = top + "px";
-          ad.innerHTML = `<div class="popup-head"><span>推广弹窗 #${i + 1}</span><button class="popup-x" aria-label="关闭弹窗">×</button></div><div class="popup-body">${txt}</div>`;
-          ad.querySelector(".popup-x").addEventListener("click", (e) => {
-            e.stopPropagation();
-            ad.remove();
-            tone(480, 0.06, "sine");
-          });
-          stage.appendChild(ad);
-        });
-      }
-    },
-    {
-      name: "第 3 关 · 真假美猴王",
-      setup() {
-        narrator.textContent = "第 3 关：满屏都是高仿按钮，只有 1 个字写对了「确认」！";
-        const fakes = ["确队", "确让", "确以", "确人", "砖认", "确议", "确训", "确讥", "确记"];
-        const cols = sw() < 560 ? 4 : 5;
-        const total = cols * 4;
-        const realIdx = Math.floor(Math.random() * total);
-        const cellW = (sw() - 32) / cols;
-        const cellH = (sh() - 40) / 4;
-        for (let i = 0; i < total; i++) {
-          const btn = document.createElement("button");
-          btn.className = "target-btn" + (i % 2 === 0 ? " blue" : "");
-          const col = i % cols;
-          const row = Math.floor(i / cols);
-          btn.style.left = Math.round(20 + col * cellW) + "px";
-          btn.style.top = Math.round(28 + row * cellH) + "px";
-          if (i === realIdx) {
-            btn.textContent = "确认";
-            btn.addEventListener("click", () => winLevel("火眼金睛！一眼识破真身！"));
-          } else {
-            btn.textContent = fakes[i % fakes.length];
-            btn.addEventListener("click", () => {
-              addMiss(`那是「${btn.textContent}」，不是「确认」哦！`);
-              btn.style.opacity = "0.25";
-            });
-          }
-          stage.appendChild(btn);
-        }
-      }
-    },
-    {
-      name: "第 4 关 · 重力弹弹球",
-      setup() {
-        narrator.textContent = "第 4 关：按钮突然有了物理重力，还会被指针弹开！";
-        const btn = document.createElement("button");
-        btn.className = "target-btn";
-        btn.textContent = "确认";
-        stage.appendChild(btn);
-        let x = Math.round(sw() * 0.42), y = 80, vx = 140, vy = 0;
-        let alive = true;
-        const onMove = (e) => {
-          const r = stage.getBoundingClientRect();
-          const mx = e.clientX - r.left, my = e.clientY - r.top;
-          const dx = x + 45 - mx, dy = y + 22 - my;
-          if (Math.hypot(dx, dy) < 75) {
-            vx += dx * 2.5;
-            vy -= 180;
-          }
-        };
-        stage.addEventListener("pointermove", onMove);
-        addCleanup(() => { alive = false; stage.removeEventListener("pointermove", onMove); });
-
-        let last = performance.now();
-        function step(ts) {
-          if (!alive) return;
-          const dt = Math.min(0.04, (ts - last) / 1000);
-          last = ts;
-          vy += 650 * dt;
-          x += vx * dt;
-          y += vy * dt;
-          vx *= 0.99;
-          const maxX = sw() - btn.offsetWidth - 8;
-          const maxY = sh() - btn.offsetHeight - 8;
-          if (x < 8) { x = 8; vx = Math.abs(vx) * 0.75; }
-          if (x > maxX) { x = maxX; vx = -Math.abs(vx) * 0.75; }
-          if (y > maxY) { y = maxY; vy = -Math.abs(vy) * 0.65; }
-          if (y < 8) { y = 8; vy = Math.abs(vy) * 0.6; }
-          btn.style.left = x + "px";
-          btn.style.top = y + "px";
-          requestAnimationFrame(step);
-        }
-        requestAnimationFrame(step);
-        btn.addEventListener("click", () => winLevel("空中接球成功！"));
-      }
-    },
-    {
-      name: "第 5 关 · 关灯捉迷藏",
-      setup() {
-        narrator.textContent = "第 5 关：谁把灯关了？移动指针/手指当手电筒找「确认」按钮！";
-        const btn = document.createElement("button");
-        btn.className = "target-btn green";
-        btn.textContent = "确认";
-        btn.style.left = Math.round(40 + Math.random() * Math.max(80, sw() - 160)) + "px";
-        btn.style.top = Math.round(40 + Math.random() * Math.max(80, sh() - 140)) + "px";
-        stage.appendChild(btn);
-
-        const mask = document.createElement("div");
-        mask.className = "dark-mask";
-        mask.style.background = "radial-gradient(circle 95px at 50% 50%, transparent 0%, rgba(10,12,18,0.97) 100%)";
-        stage.appendChild(mask);
-
-        const onMove = (e) => {
-          const r = stage.getBoundingClientRect();
-          const mx = e.clientX - r.left, my = e.clientY - r.top;
-          mask.style.background = `radial-gradient(circle 95px at ${mx}px ${my}px, transparent 0%, rgba(10,12,18,0.97) 100%)`;
-        };
-        stage.addEventListener("pointermove", onMove);
-        stage.addEventListener("pointerdown", onMove);
-        addCleanup(() => {
-          stage.removeEventListener("pointermove", onMove);
-          stage.removeEventListener("pointerdown", onMove);
-        });
-        btn.addEventListener("click", () => winLevel("摸黑也能一把抓住！"));
-      }
-    },
-    {
-      name: "第 6 关 · 必须读完协议",
-      setup() {
-        narrator.textContent = "第 6 关：请认真阅读完以下用户协议再点击最底部的确认（滚动条有点调皮）。";
-        const box = document.createElement("div");
-        box.className = "tos-box";
-        let html = "<h3>《史上最正经用户协议 v9.9》</h3>";
-        for (let i = 1; i <= 28; i++) {
-          html += `<p>第 ${i} 条：本按钮保留随时逃跑、装死、变色以及吐槽玩家的最终解释权。继续往下滑，别放弃！</p>`;
-        }
-        html += `<p style="margin-top:16px;"><button class="target-btn green" style="position:static" id="tosConfirm">确认</button></p>`;
-        box.innerHTML = html;
-        stage.appendChild(box);
-
-        const timer = setInterval(() => {
-          if (box.scrollTop > 0 && box.scrollTop < box.scrollHeight - box.clientHeight - 60) {
-            box.scrollTop -= 14;
-          }
-        }, 180);
-        addCleanup(() => clearInterval(timer));
-        box.querySelector("#tosConfirm").addEventListener("click", () => winLevel("手速跑赢了回弹滚动条！"));
-      }
-    },
-    {
-      name: "第 7 关 · 反话正说",
-      setup() {
-        narrator.textContent = "第 7 关：下面有两个按钮，记住——这关所有的提示都在说反话！";
-        const b1 = document.createElement("button");
-        b1.className = "target-btn";
-        b1.textContent = "点我立刻过关！";
-        b1.style.left = Math.round(sw() * 0.16) + "px";
-        b1.style.top = Math.round(sh() * 0.44) + "px";
-
-        const b2 = document.createElement("button");
-        b2.className = "target-btn blue";
-        b2.textContent = "千万别点我（确认）";
-        b2.style.left = Math.round(sw() * 0.54) + "px";
-        b2.style.top = Math.round(sh() * 0.44) + "px";
-
-        b1.addEventListener("click", () => addMiss("都说了在说反话啦，这是陷阱！"));
-        b2.addEventListener("click", () => winLevel("逆向思维满分！"));
-        stage.appendChild(b1);
-        stage.appendChild(b2);
-      }
-    },
-    {
-      name: "第 8 关 · 藏在牌子后面",
-      setup() {
-        narrator.textContent = "第 8 关：咦，按钮去哪了？试试拖动画面里那些可疑的东西！";
-        const cx = Math.round(sw() * 0.5);
-        const cy = Math.round(sh() * 0.44);
-        const real = document.createElement("button");
-        real.className = "target-btn green";
-        real.textContent = "确认";
-        real.style.left = Math.max(16, cx - 44) + "px";
-        real.style.top = cy + "px";
-        real.addEventListener("click", () => winLevel("掀开伪装，抓个现行！"));
-        stage.appendChild(real);
-
-        const cover = document.createElement("div");
-        cover.className = "drag-cover";
-        cover.style.touchAction = "none";
-        cover.textContent = "🚧 此处并无按钮（真的）";
-        cover.style.left = Math.max(12, cx - 125) + "px";
-        cover.style.top = Math.max(12, cy - 12) + "px";
-        stage.appendChild(cover);
-
-        let dragging = false, ox = 0, oy = 0;
-        cover.addEventListener("pointerdown", (e) => {
-          dragging = true;
-          ox = e.clientX - cover.offsetLeft;
-          oy = e.clientY - cover.offsetTop;
-        });
-        const onMove = (e) => {
-          if (!dragging) return;
-          cover.style.left = e.clientX - ox + "px";
-          cover.style.top = e.clientY - oy + "px";
-        };
-        const onUp = () => { dragging = false; };
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onUp);
-        addCleanup(() => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onUp);
-        });
-      }
-    },
-    {
-      name: "第 9 关 · 红绿灯拆弹",
-      setup() {
-        narrator.textContent = "第 9 关：只有在按钮闪烁成「绿色·确认」的瞬间才能点，红灯点会重置！";
-        const btn = document.createElement("button");
-        btn.className = "target-btn";
-        btn.textContent = "别点（红灯）";
-        btn.style.left = Math.max(16, Math.round(sw() * 0.5) - 72) + "px";
-        btn.style.top = Math.round(sh() * 0.44) + "px";
-        stage.appendChild(btn);
-
-        let isGreen = false;
-        const timer = setInterval(() => {
-          isGreen = Math.random() < 0.35;
-          if (isGreen) {
-            btn.className = "target-btn green";
-            btn.textContent = "确认！（快点）";
-          } else {
-            btn.className = "target-btn";
-            btn.textContent = "红灯别点！";
-          }
-        }, 620);
-        addCleanup(() => clearInterval(timer));
-
-        btn.addEventListener("click", () => {
-          if (isGreen) {
-            winLevel("卡点精准，成功拆弹！");
-          } else {
-            addMiss("红灯闯关失败！等它变绿再点！");
-          }
-        });
-      }
-    },
-    {
-      name: "第 10 关 · 终极 Boss 战",
-      setup() {
-        narrator.textContent = "第 10 关：按钮急了！它长出了 5 点血条，连续点中它 5 次让它认输！";
-        let hp = 5;
-        const hpWrap = document.createElement("div");
-        hpWrap.className = "hp-bar";
-        const hpFill = document.createElement("div");
-        hpFill.className = "hp-fill";
-        hpFill.style.width = "100%";
-        hpWrap.appendChild(hpFill);
-        stage.appendChild(hpWrap);
-
-        const taunts = ["别点我！", "哎哟疼！", "你手速怎么这么快！", "再点我就报警了！", "好吧我认输…"];
-        const btn = document.createElement("button");
-        btn.className = "target-btn";
-        btn.textContent = "确认 (HP: 5)";
-        btn.style.left = Math.max(16, Math.round(sw() * 0.5) - 68) + "px";
-        btn.style.top = Math.round(sh() * 0.44) + "px";
-        stage.appendChild(btn);
-
-        btn.addEventListener("click", () => {
-          hp--;
-          hpFill.style.width = (hp / 5) * 100 + "%";
-          tone(420 + (5 - hp) * 90, 0.1, "square");
-          if (hp <= 0) {
-            winLevel("终极按钮举白旗投降！");
-          } else {
-            narrator.textContent = `按钮吐槽：「${taunts[5 - hp - 1]}」`;
-            btn.textContent = `确认 (HP: ${hp})`;
-            btn.style.left = Math.round(24 + Math.random() * Math.max(60, sw() - 180)) + "px";
-            btn.style.top = Math.round(64 + Math.random() * Math.max(60, sh() - 140)) + "px";
-          }
-        });
-      }
-    }
-  ];
-
-  function populateSelect() {
-    levelSelect.innerHTML = "";
-    LEVELS.forEach((lv, i) => {
-      const opt = document.createElement("option");
-      opt.value = i;
-      opt.textContent = (save.cleared[i] ? "✓ " : "") + lv.name;
-      levelSelect.appendChild(opt);
-    });
-    levelSelect.value = levelIdx;
   }
 
   function loadLevel(idx) {
     runCleanups();
-    levelIdx = idx;
-    levelSelect.value = idx;
-    levelBadge.textContent = `第 ${idx + 1} / ${LEVELS.length} 关`;
-    stage.innerHTML = "";
-    LEVELS[idx].setup();
+    hideHint();
+    btnNextQuick.classList.add("hidden");
+    levelIdx = Math.max(0, Math.min(LEVELS.length - 1, idx));
+    levelWon = false;
+    finishedAll = false;
+    levelStartTime = performance.now();
+
+    const lv = LEVELS[levelIdx];
+    levelBadge.textContent = `第 ${levelIdx + 1} / ${LEVELS.length} 关`;
+    levelTitleFooter.textContent = `第 ${levelIdx + 1} 关 · ${lv.name}`;
+    stageContent.innerHTML = "";
+    updateProgressUI();
+
+    lv.setup({
+      stage,
+      content: stageContent,
+      sw,
+      sh,
+      narrate,
+      addMiss,
+      win: winLevel,
+      addCleanup,
+      audio: AudioFX,
+      fx: FX,
+      unlock: unlockAchievement
+    });
   }
 
+  function startNewRun() {
+    misses = 0;
+    hintsUsedRun = 0;
+    runFromStart = true;
+    missEl.textContent = "0";
+    startTime = performance.now();
+    finishedAll = false;
+    loadLevel(0);
+  }
+
+  // Modals rendering
+  function openMapModal() {
+    levelGrid.innerHTML = "";
+    LEVELS.forEach((lv, i) => {
+      const isCleared = !!save.cleared[lv.id];
+      const best = save.levelBest[lv.id];
+      const card = document.createElement("button");
+      card.className = "lv-card" + (isCleared ? " cleared" : "") + (i === levelIdx ? " current" : "");
+      card.innerHTML = `
+        <div class="lv-card-num"><span>第 ${i + 1} 关</span><span>${isCleared ? "✅" : "○"}</span></div>
+        <div class="lv-card-name">${lv.name}</div>
+        <div class="lv-card-best">${best ? `最快 ${best.toFixed(1)}s` : "尚未通关"}</div>
+      `;
+      card.addEventListener("click", () => {
+        closeModal(mapModal);
+        runFromStart = false;
+        loadLevel(i);
+      });
+      levelGrid.appendChild(card);
+    });
+    mapModal.classList.remove("hidden");
+  }
+
+  function openAchieveModal() {
+    achieveGrid.innerHTML = "";
+    ACHIEVEMENTS.forEach((a) => {
+      const unlocked = !!save.achievements[a.id];
+      const card = document.createElement("div");
+      card.className = "ach-card" + (unlocked ? " unlocked" : "");
+      card.innerHTML = `
+        <div class="ach-icon">${unlocked ? a.icon : "🔒"}</div>
+        <div>
+          <div class="ach-title">${a.title}</div>
+          <div class="ach-desc">${a.desc}</div>
+        </div>
+      `;
+      achieveGrid.appendChild(card);
+    });
+    achieveModal.classList.remove("hidden");
+  }
+
+  function closeModal(modal) {
+    modal.classList.add("hidden");
+  }
+
+  // Global Listeners
   stage.addEventListener("click", (e) => {
-    if (e.target === stage && !finishedAll) {
-      addMiss("点到空气啦，按钮在嘲笑你～");
+    if ((e.target === stage || e.target === stageContent) && !finishedAll && !levelWon) {
+      const r = stage.getBoundingClientRect();
+      const quips = [
+        "点到空气啦，按钮在偷笑～",
+        "差一点点！再瞄准一点！",
+        "空气表示：你点我干嘛？",
+        "空大啦！按钮毫发无损！"
+      ];
+      const msg = quips[misses % quips.length];
+      addMiss(msg, e.clientX - r.left, e.clientY - r.top, "MISS!");
     }
   });
 
@@ -475,15 +427,47 @@
     }
   }, 100);
 
-  levelSelect.addEventListener("change", () => loadLevel(Number(levelSelect.value)));
+  btnMap.addEventListener("click", openMapModal);
+  btnAchieve.addEventListener("click", openAchieveModal);
+  btnHint.addEventListener("click", () => showHint(currentHintTier === 0 ? 1 : currentHintTier));
+  btnMoreHint.addEventListener("click", () => showHint(currentHintTier + 1));
+  btnCloseHint.addEventListener("click", hideHint);
   btnReset.addEventListener("click", () => loadLevel(levelIdx));
+  btnNewRun.addEventListener("click", startNewRun);
+  btnNextQuick.addEventListener("click", () => {
+    if (levelIdx < LEVELS.length - 1) loadLevel(levelIdx + 1);
+  });
+
   btnMute.addEventListener("click", () => {
-    muted = !muted;
-    save.muted = muted;
-    btnMute.textContent = muted ? "🔇" : "🔊";
+    const next = !AudioFX.isMuted();
+    AudioFX.setMuted(next);
+    save.muted = next;
+    btnMute.textContent = next ? "🔇" : "🔊";
     persistSave();
   });
 
-  populateSelect();
+  document.querySelectorAll("[data-close]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.getAttribute("data-close"));
+      if (target) closeModal(target);
+    });
+  });
+
+  [mapModal, achieveModal].forEach((m) => {
+    m.addEventListener("click", (e) => {
+      if (e.target === m) closeModal(m);
+    });
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeModal(mapModal);
+      closeModal(achieveModal);
+    } else if ((e.key === "r" || e.key === "R") && mapModal.classList.contains("hidden") && achieveModal.classList.contains("hidden") && !finishedAll) {
+      loadLevel(levelIdx);
+    }
+  });
+
+  updateAchieveCounter();
   loadLevel(0);
-})();
+})(window);
