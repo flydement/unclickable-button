@@ -10,8 +10,26 @@
   const btnReset = document.getElementById("btnReset");
   const btnMute = document.getElementById("btnMute");
 
+  const STORE_KEY = "unclickable_btn_save_v1";
+  let save = { cleared: {}, bestSec: null, muted: false };
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        save = { cleared: parsed.cleared || {}, bestSec: parsed.bestSec || null, muted: !!parsed.muted };
+      }
+    }
+  } catch (e) {}
+
+  function persistSave() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(save)); } catch (e) {}
+  }
+
   let audioCtx = null;
-  let muted = false;
+  let muted = save.muted;
+  btnMute.textContent = muted ? "🔇" : "🔊";
+
   function tone(freq, dur, type) {
     if (muted) return;
     try {
@@ -35,12 +53,17 @@
   let startTime = performance.now();
   let finishedAll = false;
   let cleanups = [];
+  let nextLevelTimer = null;
 
   function addCleanup(fn) { cleanups.push(fn); }
   function runCleanups() {
+    if (nextLevelTimer) { clearTimeout(nextLevelTimer); nextLevelTimer = null; }
     cleanups.forEach((fn) => { try { fn(); } catch (e) {} });
     cleanups = [];
   }
+
+  function sw() { return Math.max(300, stage.clientWidth || 800); }
+  function sh() { return Math.max(360, stage.clientHeight || 500); }
 
   function addMiss(msg) {
     misses++;
@@ -53,15 +76,24 @@
     tone(587, 0.1, "triangle");
     setTimeout(() => tone(880, 0.18, "triangle"), 100);
     narrator.textContent = msg || "居然真的被你点到了！准备下一关…";
+    save.cleared[levelIdx] = true;
+    persistSave();
+    populateSelect();
     runCleanups();
     if (levelIdx < LEVELS.length - 1) {
-      setTimeout(() => loadLevel(levelIdx + 1), 650);
+      nextLevelTimer = setTimeout(() => {
+        nextLevelTimer = null;
+        loadLevel(levelIdx + 1);
+      }, 650);
     } else {
       finishedAll = true;
-      const totalSec = ((performance.now() - startTime) / 1000).toFixed(1);
+      const totalSec = Number(((performance.now() - startTime) / 1000).toFixed(1));
+      const isBest = !save.bestSec || totalSec < save.bestSec;
+      if (isBest) { save.bestSec = totalSec; persistSave(); }
+      const bestText = isBest ? "🏆 刷新最快通关纪录！" : `（历史最快 ${save.bestSec.toFixed(1)} 秒）`;
       stage.innerHTML = `<div class="victory-card">
         <h2>🎉 10 关全部通关！</h2>
-        <p>你一共用时 <strong>${totalSec} 秒</strong>，被按钮戏耍了 <strong>${misses} 次</strong>，但最终凭借耐心和脑洞打败了所有整活按钮！</p>
+        <p>你一共用时 <strong>${totalSec.toFixed(1)} 秒</strong>，被按钮戏耍了 <strong>${misses} 次</strong>，${bestText}</p>
         <button class="target-btn green" style="position:static" id="replayAll">再来一轮</button>
       </div>`;
       document.getElementById("replayAll").addEventListener("click", () => {
@@ -78,11 +110,11 @@
     {
       name: "第 1 关 · 害羞的按钮",
       setup() {
-        narrator.textContent = "第 1 关：这个按钮有点怕生，鼠标一靠近就想溜（试着把它逼到角落）。";
+        narrator.textContent = "第 1 关：这个按钮有点怕生，指针一靠近就想溜（试着把它逼到角落）。";
         const btn = document.createElement("button");
         btn.className = "target-btn";
         btn.textContent = "确认";
-        let x = 350, y = 220;
+        let x = Math.round(sw() * 0.42), y = Math.round(sh() * 0.44);
         btn.style.left = x + "px";
         btn.style.top = y + "px";
         stage.appendChild(btn);
@@ -96,14 +128,14 @@
           const dx = bx - mx, dy = by - my;
           const d = Math.hypot(dx, dy);
           if (d < 105 && d > 1) {
-            x = Math.max(12, Math.min(stage.clientWidth - btn.offsetWidth - 12, x + (dx / d) * 38));
-            y = Math.max(12, Math.min(stage.clientHeight - btn.offsetHeight - 12, y + (dy / d) * 38));
+            x = Math.max(12, Math.min(sw() - btn.offsetWidth - 12, x + (dx / d) * 38));
+            y = Math.max(12, Math.min(sh() - btn.offsetHeight - 12, y + (dy / d) * 38));
             btn.style.left = x + "px";
             btn.style.top = y + "px";
           }
         };
-        stage.addEventListener("mousemove", onMove);
-        addCleanup(() => stage.removeEventListener("mousemove", onMove));
+        stage.addEventListener("pointermove", onMove);
+        addCleanup(() => stage.removeEventListener("pointermove", onMove));
         btn.addEventListener("click", () => winLevel("逼到墙角一击命中！"));
       }
     },
@@ -111,11 +143,13 @@
       name: "第 2 关 · 广告大军",
       setup() {
         narrator.textContent = "第 2 关：糟糕，弹窗广告把按钮埋在底下了！关掉它们吧。";
+        const cx = Math.round(sw() * 0.5);
+        const cy = Math.round(sh() * 0.45);
         const real = document.createElement("button");
         real.className = "target-btn green";
         real.textContent = "确认";
-        real.style.left = "360px";
-        real.style.top = "220px";
+        real.style.left = Math.max(16, cx - 44) + "px";
+        real.style.top = cy + "px";
         real.addEventListener("click", () => winLevel("清完广告终于点到了！"));
         stage.appendChild(real);
 
@@ -129,9 +163,11 @@
         ads.forEach((txt, i) => {
           const ad = document.createElement("div");
           ad.className = "popup-ad";
-          ad.style.left = 260 + (i - 2) * 34 + "px";
-          ad.style.top = 165 + (i % 3) * 28 + "px";
-          ad.innerHTML = `<div class="popup-head"><span>推广弹窗 #${i + 1}</span><button class="popup-x">×</button></div><div class="popup-body">${txt}</div>`;
+          const left = Math.max(8, Math.min(sw() - 228, cx - 110 + (i - 2) * 26));
+          const top = Math.max(12, Math.min(sh() - 120, cy - 55 + (i % 3) * 24));
+          ad.style.left = left + "px";
+          ad.style.top = top + "px";
+          ad.innerHTML = `<div class="popup-head"><span>推广弹窗 #${i + 1}</span><button class="popup-x" aria-label="关闭弹窗">×</button></div><div class="popup-body">${txt}</div>`;
           ad.querySelector(".popup-x").addEventListener("click", (e) => {
             e.stopPropagation();
             ad.remove();
@@ -146,15 +182,18 @@
       setup() {
         narrator.textContent = "第 3 关：满屏都是高仿按钮，只有 1 个字写对了「确认」！";
         const fakes = ["确队", "确让", "确以", "确人", "砖认", "确议", "确训", "确讥", "确记"];
-        const total = 20;
+        const cols = sw() < 560 ? 4 : 5;
+        const total = cols * 4;
         const realIdx = Math.floor(Math.random() * total);
+        const cellW = (sw() - 32) / cols;
+        const cellH = (sh() - 40) / 4;
         for (let i = 0; i < total; i++) {
           const btn = document.createElement("button");
           btn.className = "target-btn" + (i % 2 === 0 ? " blue" : "");
-          const col = i % 5;
-          const row = Math.floor(i / 5);
-          btn.style.left = 48 + col * 155 + "px";
-          btn.style.top = 56 + row * 105 + "px";
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          btn.style.left = Math.round(20 + col * cellW) + "px";
+          btn.style.top = Math.round(28 + row * cellH) + "px";
           if (i === realIdx) {
             btn.textContent = "确认";
             btn.addEventListener("click", () => winLevel("火眼金睛！一眼识破真身！"));
@@ -172,12 +211,12 @@
     {
       name: "第 4 关 · 重力弹弹球",
       setup() {
-        narrator.textContent = "第 4 关：按钮突然有了物理重力，还会被鼠标弹开！";
+        narrator.textContent = "第 4 关：按钮突然有了物理重力，还会被指针弹开！";
         const btn = document.createElement("button");
         btn.className = "target-btn";
         btn.textContent = "确认";
         stage.appendChild(btn);
-        let x = 360, y = 80, vx = 140, vy = 0;
+        let x = Math.round(sw() * 0.42), y = 80, vx = 140, vy = 0;
         let alive = true;
         const onMove = (e) => {
           const r = stage.getBoundingClientRect();
@@ -188,8 +227,8 @@
             vy -= 180;
           }
         };
-        stage.addEventListener("mousemove", onMove);
-        addCleanup(() => { alive = false; stage.removeEventListener("mousemove", onMove); });
+        stage.addEventListener("pointermove", onMove);
+        addCleanup(() => { alive = false; stage.removeEventListener("pointermove", onMove); });
 
         let last = performance.now();
         function step(ts) {
@@ -200,8 +239,8 @@
           x += vx * dt;
           y += vy * dt;
           vx *= 0.99;
-          const maxX = stage.clientWidth - btn.offsetWidth - 8;
-          const maxY = stage.clientHeight - btn.offsetHeight - 8;
+          const maxX = sw() - btn.offsetWidth - 8;
+          const maxY = sh() - btn.offsetHeight - 8;
           if (x < 8) { x = 8; vx = Math.abs(vx) * 0.75; }
           if (x > maxX) { x = maxX; vx = -Math.abs(vx) * 0.75; }
           if (y > maxY) { y = maxY; vy = -Math.abs(vy) * 0.65; }
@@ -217,12 +256,12 @@
     {
       name: "第 5 关 · 关灯捉迷藏",
       setup() {
-        narrator.textContent = "第 5 关：谁把灯关了？移动鼠标当手电筒找「确认」按钮！";
+        narrator.textContent = "第 5 关：谁把灯关了？移动指针/手指当手电筒找「确认」按钮！";
         const btn = document.createElement("button");
         btn.className = "target-btn green";
         btn.textContent = "确认";
-        btn.style.left = 80 + Math.random() * 620 + "px";
-        btn.style.top = 80 + Math.random() * 340 + "px";
+        btn.style.left = Math.round(40 + Math.random() * Math.max(80, sw() - 160)) + "px";
+        btn.style.top = Math.round(40 + Math.random() * Math.max(80, sh() - 140)) + "px";
         stage.appendChild(btn);
 
         const mask = document.createElement("div");
@@ -235,8 +274,12 @@
           const mx = e.clientX - r.left, my = e.clientY - r.top;
           mask.style.background = `radial-gradient(circle 95px at ${mx}px ${my}px, transparent 0%, rgba(10,12,18,0.97) 100%)`;
         };
-        stage.addEventListener("mousemove", onMove);
-        addCleanup(() => stage.removeEventListener("mousemove", onMove));
+        stage.addEventListener("pointermove", onMove);
+        stage.addEventListener("pointerdown", onMove);
+        addCleanup(() => {
+          stage.removeEventListener("pointermove", onMove);
+          stage.removeEventListener("pointerdown", onMove);
+        });
         btn.addEventListener("click", () => winLevel("摸黑也能一把抓住！"));
       }
     },
@@ -270,14 +313,14 @@
         const b1 = document.createElement("button");
         b1.className = "target-btn";
         b1.textContent = "点我立刻过关！";
-        b1.style.left = "180px";
-        b1.style.top = "220px";
+        b1.style.left = Math.round(sw() * 0.16) + "px";
+        b1.style.top = Math.round(sh() * 0.44) + "px";
 
         const b2 = document.createElement("button");
         b2.className = "target-btn blue";
         b2.textContent = "千万别点我（确认）";
-        b2.style.left = "460px";
-        b2.style.top = "220px";
+        b2.style.left = Math.round(sw() * 0.54) + "px";
+        b2.style.top = Math.round(sh() * 0.44) + "px";
 
         b1.addEventListener("click", () => addMiss("都说了在说反话啦，这是陷阱！"));
         b2.addEventListener("click", () => winLevel("逆向思维满分！"));
@@ -289,23 +332,26 @@
       name: "第 8 关 · 藏在牌子后面",
       setup() {
         narrator.textContent = "第 8 关：咦，按钮去哪了？试试拖动画面里那些可疑的东西！";
+        const cx = Math.round(sw() * 0.5);
+        const cy = Math.round(sh() * 0.44);
         const real = document.createElement("button");
         real.className = "target-btn green";
         real.textContent = "确认";
-        real.style.left = "360px";
-        real.style.top = "220px";
+        real.style.left = Math.max(16, cx - 44) + "px";
+        real.style.top = cy + "px";
         real.addEventListener("click", () => winLevel("掀开伪装，抓个现行！"));
         stage.appendChild(real);
 
         const cover = document.createElement("div");
         cover.className = "drag-cover";
+        cover.style.touchAction = "none";
         cover.textContent = "🚧 此处并无按钮（真的）";
-        cover.style.left = "285px";
-        cover.style.top = "205px";
+        cover.style.left = Math.max(12, cx - 125) + "px";
+        cover.style.top = Math.max(12, cy - 12) + "px";
         stage.appendChild(cover);
 
         let dragging = false, ox = 0, oy = 0;
-        cover.addEventListener("mousedown", (e) => {
+        cover.addEventListener("pointerdown", (e) => {
           dragging = true;
           ox = e.clientX - cover.offsetLeft;
           oy = e.clientY - cover.offsetTop;
@@ -316,11 +362,13 @@
           cover.style.top = e.clientY - oy + "px";
         };
         const onUp = () => { dragging = false; };
-        window.addEventListener("mousemove", onMove);
-        window.addEventListener("mouseup", onUp);
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
         addCleanup(() => {
-          window.removeEventListener("mousemove", onMove);
-          window.removeEventListener("mouseup", onUp);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
         });
       }
     },
@@ -331,12 +379,11 @@
         const btn = document.createElement("button");
         btn.className = "target-btn";
         btn.textContent = "别点（红灯）";
-        btn.style.left = "330px";
-        btn.style.top = "220px";
+        btn.style.left = Math.max(16, Math.round(sw() * 0.5) - 72) + "px";
+        btn.style.top = Math.round(sh() * 0.44) + "px";
         stage.appendChild(btn);
 
         let isGreen = false;
-        let streak = 0;
         const timer = setInterval(() => {
           isGreen = Math.random() < 0.35;
           if (isGreen) {
@@ -351,10 +398,8 @@
 
         btn.addEventListener("click", () => {
           if (isGreen) {
-            streak++;
             winLevel("卡点精准，成功拆弹！");
           } else {
-            streak = 0;
             addMiss("红灯闯关失败！等它变绿再点！");
           }
         });
@@ -377,8 +422,8 @@
         const btn = document.createElement("button");
         btn.className = "target-btn";
         btn.textContent = "确认 (HP: 5)";
-        btn.style.left = "340px";
-        btn.style.top = "220px";
+        btn.style.left = Math.max(16, Math.round(sw() * 0.5) - 68) + "px";
+        btn.style.top = Math.round(sh() * 0.44) + "px";
         stage.appendChild(btn);
 
         btn.addEventListener("click", () => {
@@ -390,8 +435,8 @@
           } else {
             narrator.textContent = `按钮吐槽：「${taunts[5 - hp - 1]}」`;
             btn.textContent = `确认 (HP: ${hp})`;
-            btn.style.left = 40 + Math.random() * (stage.clientWidth - 200) + "px";
-            btn.style.top = 70 + Math.random() * (stage.clientHeight - 150) + "px";
+            btn.style.left = Math.round(24 + Math.random() * Math.max(60, sw() - 180)) + "px";
+            btn.style.top = Math.round(64 + Math.random() * Math.max(60, sh() - 140)) + "px";
           }
         });
       }
@@ -403,9 +448,10 @@
     LEVELS.forEach((lv, i) => {
       const opt = document.createElement("option");
       opt.value = i;
-      opt.textContent = lv.name;
+      opt.textContent = (save.cleared[i] ? "✓ " : "") + lv.name;
       levelSelect.appendChild(opt);
     });
+    levelSelect.value = levelIdx;
   }
 
   function loadLevel(idx) {
@@ -433,7 +479,9 @@
   btnReset.addEventListener("click", () => loadLevel(levelIdx));
   btnMute.addEventListener("click", () => {
     muted = !muted;
+    save.muted = muted;
     btnMute.textContent = muted ? "🔇" : "🔊";
+    persistSave();
   });
 
   populateSelect();
