@@ -61,6 +61,28 @@
     tick() {
       playTone(860, 0.035, "square", 0.025, 860, 0);
     },
+    sizzle() {
+      playTone(1100, 0.05, "sawtooth", 0.02, 720, 0);
+    },
+    magnet(attract) {
+      if (attract) {
+        playTone(280, 0.14, "sine", 0.055, 620, 0);
+      } else {
+        playTone(560, 0.14, "sine", 0.055, 220, 0);
+      }
+    },
+    alarm() {
+      playTone(760, 0.1, "sawtooth", 0.055, 760, 0);
+      playTone(520, 0.14, "sawtooth", 0.055, 420, 0.11);
+    },
+    glassCrack() {
+      playTone(1250, 0.05, "square", 0.045, 420, 0);
+      playTone(880, 0.07, "triangle", 0.04, 240, 0.04);
+    },
+    combo(n) {
+      const base = Math.min(1200, 440 + (n || 1) * 55);
+      playTone(base, 0.09, "triangle", 0.06, base * 1.18, 0);
+    },
     bossHit(combo) {
       const f = 360 + (combo || 0) * 55;
       playTone(f, 0.09, "square", 0.06, f * 1.25, 0);

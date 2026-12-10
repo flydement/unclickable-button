@@ -12,16 +12,18 @@
       <div class="brand">
         <span class="logo-dot" aria-hidden="true">🎯</span>
         <h1>偏不让你点到</h1>
-        <span class="pill" id="levelBadge">第 1 / 16 关</span>
+        <span class="pill" id="levelBadge">第 1 / 22 关</span>
       </div>
       <div class="stats">
         <div class="stat-chip" title="本轮累计耗时">⏱ <strong id="timeEl">0.0s</strong></div>
         <div class="stat-chip miss-chip" title="被按钮戏耍的次数">🤡 <strong id="missEl">0</strong></div>
-        <button id="btnMap" class="mini" title="查看所有关卡与战绩">🗺 选关</button>
-        <button id="btnHint" class="mini hint-btn" title="卡关了？看看提示">💡 提示</button>
+        <button id="btnEndless" class="mini endless-btn" title="45 秒极限随机连击乱斗">♾ 无尽</button>
+        <button id="btnMap" class="mini" title="查看所有关卡、星级与战绩">🗺 选关</button>
+        <button id="btnHint" class="mini hint-btn" title="卡关了？看看提示 (快捷键 H)">💡 提示</button>
         <button id="btnAchieve" class="mini" title="查看已解锁成就">🏆 <span id="achieveCount">0</span></button>
-        <button id="btnReset" class="mini" title="重新开始本关">↻ 重玩</button>
-        <button id="btnMute" class="mini icon-btn" aria-label="静音切换" title="声音开关">🔊</button>
+        <button id="btnTheme" class="mini icon-btn" title="切换视觉主题">🎨</button>
+        <button id="btnReset" class="mini" title="重新开始本关 (快捷键 R)">↻</button>
+        <button id="btnMute" class="mini icon-btn" aria-label="静音切换" title="声音开关 (快捷键 M)">🔊</button>
       </div>
     </header>
 
@@ -50,7 +52,9 @@
     <footer class="footer-bar">
       <span id="levelTitleFooter">第 1 关 · 害羞的按钮</span>
       <span class="footer-right">
-        <span id="clearedSummary">已通关 0 / 16</span>
+        <span id="starSummary">⭐ 0 / 66</span>
+        <span class="sep">·</span>
+        <span id="clearedSummary">已通关 0 / 22</span>
         <span class="sep">·</span>
         <button class="text-btn" id="btnNewRun">全新速通</button>
       </span>
@@ -64,7 +68,7 @@
   <div class="modal-backdrop hidden" id="mapModal" role="dialog" aria-modal="true" aria-labelledby="mapModalTitle">
     <div class="modal-card">
       <div class="modal-head">
-        <h2 id="mapModalTitle">🗺 关卡地图</h2>
+        <h2 id="mapModalTitle">🗺 关卡地图（22 关）</h2>
         <button class="mini icon-btn" data-close="mapModal" aria-label="关闭">×</button>
       </div>
       <div class="modal-body">
@@ -77,7 +81,7 @@
   <div class="modal-backdrop hidden" id="achieveModal" role="dialog" aria-modal="true" aria-labelledby="achieveModalTitle">
     <div class="modal-card">
       <div class="modal-head">
-        <h2 id="achieveModalTitle">🏆 恶搞成就馆</h2>
+        <h2 id="achieveModalTitle">🏆 恶搞成就馆（14 项）</h2>
         <button class="mini icon-btn" data-close="achieveModal" aria-label="关闭">×</button>
       </div>
       <div class="modal-body">
@@ -89,6 +93,7 @@
   <script src="js/audio.js"></script>
   <script src="js/fx.js"></script>
   <script src="js/levels.js"></script>
+  <script src="js/endless.js"></script>
   <script src="js/game.js"></script>
 </body>
 </html>

@@ -1159,7 +1159,496 @@
       }
     },
 
-    // 16. 终极 Boss 战：按钮之王
+    // 16. 冰封按钮（新关卡）
+    {
+      id: "ice",
+      name: "冰封按钮",
+      hints: [
+        "按钮被冻在厚厚的冰块里，硬点是点不动的。",
+        "按住左下角的小火苗 🔥，把它拖到冰块上方持续烘烤，等冰块完全融化就能点到按钮！"
+      ],
+      setup(api) {
+        api.narrate("第 16 关：按钮被速冻在冰块里了！用舞台上的小火苗把它融化吧。", "🧊");
+        const cx = Math.round(api.sw() * 0.52);
+        const cy = Math.round(api.sh() * 0.44);
+
+        const wrap = document.createElement("div");
+        wrap.className = "ice-wrap";
+        wrap.style.left = clamp(cx - 72, 20, api.sw() - 160) + "px";
+        wrap.style.top = clamp(cy - 34, 24, api.sh() - 110) + "px";
+        wrap.innerHTML = `
+          <button class="target-btn green static-btn" id="iceBtn">确认</button>
+          <div class="ice-shell" id="iceShell">🧊 冰封中 100%</div>
+        `;
+        api.content.appendChild(wrap);
+
+        const btn = wrap.querySelector("#iceBtn");
+        const shell = wrap.querySelector("#iceShell");
+
+        const flame = document.createElement("div");
+        flame.className = "flame-orb";
+        flame.textContent = "🔥";
+        let fx = 36;
+        let fy = api.sh() - 92;
+        flame.style.left = fx + "px";
+        flame.style.top = fy + "px";
+        api.content.appendChild(flame);
+
+        let icePct = 100;
+        let melted = false;
+        let dragging = false;
+        let ox = 0;
+        let oy = 0;
+        let lastSizzle = 0;
+
+        flame.addEventListener("pointerdown", (e) => {
+          e.stopPropagation();
+          dragging = true;
+          flame.setPointerCapture(e.pointerId);
+          ox = e.clientX - flame.offsetLeft;
+          oy = e.clientY - flame.offsetTop;
+        });
+        flame.addEventListener("pointermove", (e) => {
+          if (!dragging) return;
+          fx = clamp(e.clientX - ox, 8, api.sw() - 68);
+          fy = clamp(e.clientY - oy, 8, api.sh() - 68);
+          flame.style.left = fx + "px";
+          flame.style.top = fy + "px";
+        });
+        const stopFlame = () => { dragging = false; };
+        flame.addEventListener("pointerup", stopFlame);
+        flame.addEventListener("pointercancel", stopFlame);
+        flame.addEventListener("click", (e) => e.stopPropagation());
+
+        const meltIv = setInterval(() => {
+          if (melted) return;
+          const ic = btnCenter(wrap, api.stage);
+          const fc = btnCenter(flame, api.stage);
+          const dist = Math.hypot(ic.x - fc.x, ic.y - fc.y);
+          if (dist < 88) {
+            icePct = Math.max(0, icePct - 4.5);
+            shell.style.opacity = Math.max(0.18, icePct / 100).toFixed(2);
+            shell.textContent = `🧊 融化中 ${Math.ceil(icePct)}%`;
+            const now = performance.now();
+            if (now - lastSizzle > 260) {
+              api.audio.sizzle();
+              api.fx.floatText(ic.x + (Math.random() - 0.5) * 34, ic.y - 24, "💧", "good");
+              lastSizzle = now;
+            }
+            if (icePct <= 0) {
+              melted = true;
+              shell.remove();
+              api.audio.pop();
+              api.unlock("ice_melter");
+              api.narrate("冰块完全融化啦！瑟瑟发抖的「确认」按钮现身了，快点它！", "🔥");
+            }
+          }
+        }, 70);
+        api.addCleanup(() => clearInterval(meltIv));
+
+        shell.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const c = btnCenter(wrap, api.stage);
+          api.addMiss("邦邦硬！拖左下角的小火苗 🔥 过来烤化冰块！", c.x, c.y, "冻住了!");
+        });
+
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const c = btnCenter(btn, api.stage);
+          if (!melted) {
+            api.addMiss("还冻在冰块里呢，先用小火苗融化它！", c.x, c.y, "太硬了!");
+          } else {
+            api.win("破冰解救成功！温暖人心！", c.x, c.y);
+          }
+        });
+      }
+    },
+
+    // 17. 按钮躲进输入框（新关卡）
+    {
+      id: "input_trap",
+      name: "按钮躲进命令行",
+      hints: [
+        "系统找不到按钮，需要你亲手把它「打」出来。",
+        "在输入框里输入「确认」（或直接依次点击下方的快捷字块「确」「认」），按钮就会弹出来！"
+      ],
+      setup(api) {
+        api.narrate("第 17 关：按钮逃进了系统命令行！输入它的真名把它召唤出来吧。", "⌨️");
+        const card = document.createElement("div");
+        card.className = "terminal-card";
+        card.innerHTML = `
+          <div class="term-head"><span>● ● ●</span><span>BUTTON_SUMMONER v2.0</span></div>
+          <div class="term-body">
+            <div class="term-line">&gt; 请输入要召唤的按钮名称：</div>
+            <div class="term-input-row">
+              <input type="text" id="termInput" class="term-input" placeholder="输入「确认」…" autocomplete="off" />
+              <button class="mini" id="termSearch">召唤</button>
+            </div>
+            <div class="term-chips">
+              <span style="font-size:11px;color:#94a3b8;font-weight:700;">快捷输入：</span>
+              <button class="mini term-key" data-ch="确">确</button>
+              <button class="mini term-key" data-ch="认">认</button>
+              <button class="mini term-key" data-ch="清">清空</button>
+            </div>
+            <div class="term-out" id="termOut">等待指令输入…</div>
+          </div>
+        `;
+        card.addEventListener("click", (e) => e.stopPropagation());
+        api.content.appendChild(card);
+
+        const input = card.querySelector("#termInput");
+        const out = card.querySelector("#termOut");
+        const searchBtn = card.querySelector("#termSearch");
+        let summoned = false;
+
+        function checkSummon() {
+          if (summoned) return;
+          if (input.value.trim().includes("确认")) {
+            summoned = true;
+            api.audio.pop();
+            api.narrate("召唤成功！「确认」按钮被迫从终端里钻出来了，快点它！", "✨");
+            out.innerHTML = `<button class="target-btn green static-btn" id="summonedBtn">✨ 确认</button>`;
+            out.querySelector("#summonedBtn").addEventListener("click", (e) => {
+              e.stopPropagation();
+              const c = btnCenter(e.currentTarget, api.stage);
+              api.win("言出法随！键盘侠召唤术大成功！", c.x, c.y);
+            });
+          }
+        }
+
+        input.addEventListener("input", checkSummon);
+        searchBtn.addEventListener("click", () => {
+          checkSummon();
+          if (!summoned) {
+            const c = btnCenter(searchBtn, api.stage);
+            api.addMiss("终端提示：查无此钮！请输入两个字「确认」。", c.x, c.y, "查无此钮!");
+          }
+        });
+
+        card.querySelectorAll(".term-key").forEach((k) => {
+          k.addEventListener("click", () => {
+            const ch = k.getAttribute("data-ch");
+            api.audio.click();
+            if (ch === "清") {
+              input.value = "";
+            } else {
+              input.value += ch;
+              checkSummon();
+            }
+          });
+        });
+      }
+    },
+
+    // 18. 磁铁排斥术（新关卡）
+    {
+      id: "magnet",
+      name: "磁铁同极排斥",
+      hints: [
+        "按钮是 N 极磁铁，你的光标默认也是 N 极，所以同极相斥越追越远。",
+        "点击左下角的磁极切换开关，把光标切换成「S 极（吸引）」，按钮就会乖乖自己飞过来！"
+      ],
+      setup(api) {
+        api.narrate("第 18 关：物理法则生效！按钮和你的光标都是 N 极磁铁，同极疯狂相斥！", "🧲");
+        const btn = document.createElement("button");
+        btn.className = "target-btn";
+        btn.textContent = "🧲 N 确认";
+        let x = Math.round(api.sw() * 0.5 - 56);
+        let y = Math.round(api.sh() * 0.36);
+        btn.style.left = x + "px";
+        btn.style.top = y + "px";
+        api.content.appendChild(btn);
+
+        let cursorPole = "N"; // N repels, S attracts
+        let usedAttract = false;
+
+        const swBox = document.createElement("div");
+        swBox.className = "pump-station";
+        swBox.innerHTML = `<button class="mini" id="poleBtn">🧲 光标磁极：[N极 · 排斥]</button>`;
+        swBox.addEventListener("click", (e) => e.stopPropagation());
+        api.content.appendChild(swBox);
+
+        const poleBtn = swBox.querySelector("#poleBtn");
+        poleBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          cursorPole = cursorPole === "N" ? "S" : "N";
+          if (cursorPole === "S") {
+            usedAttract = true;
+            poleBtn.textContent = "🧲 光标磁极：[S极 · 吸引]";
+            poleBtn.style.background = "#bbf7d0";
+            api.audio.magnet(true);
+            api.narrate("磁极已翻转成 S 极！现在移动光标，按钮会自己吸过来！", "🤩");
+          } else {
+            poleBtn.textContent = "🧲 光标磁极：[N极 · 排斥]";
+            poleBtn.style.background = "#fff";
+            api.audio.magnet(false);
+          }
+        });
+
+        const onMove = (e) => {
+          const r = api.stage.getBoundingClientRect();
+          const mx = e.clientX - r.left;
+          const my = e.clientY - r.top;
+          const bx = x + btn.offsetWidth / 2;
+          const by = y + btn.offsetHeight / 2;
+          const dx = bx - mx;
+          const dy = by - my;
+          const d = Math.hypot(dx, dy);
+          if (cursorPole === "N" && d < 155 && d > 1) {
+            x = clamp(x + (dx / d) * 46, 12, api.sw() - btn.offsetWidth - 12);
+            y = clamp(y + (dy / d) * 46, 12, api.sh() - btn.offsetHeight - 66);
+            btn.style.left = x + "px";
+            btn.style.top = y + "px";
+          } else if (cursorPole === "S" && d > 8 && d < 280) {
+            const pull = Math.min(26, d * 0.25);
+            x = clamp(x - (dx / d) * pull, 12, api.sw() - btn.offsetWidth - 12);
+            y = clamp(y - (dy / d) * pull, 12, api.sh() - btn.offsetHeight - 66);
+            btn.style.left = x + "px";
+            btn.style.top = y + "px";
+          }
+        };
+        api.stage.addEventListener("pointermove", onMove);
+        api.addCleanup(() => api.stage.removeEventListener("pointermove", onMove));
+
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (usedAttract) api.unlock("magnet_master");
+          const c = btnCenter(btn, api.stage);
+          api.win("异性相吸！法拉第含泪点赞！", c.x, c.y);
+        });
+      }
+    },
+
+    // 19. 123 木头人（新关卡）
+    {
+      id: "freeze_tag",
+      name: "123 木头人",
+      hints: [
+        "上方大眼睛警卫闭眼（绿色）时，迅速把光标移向「确认」按钮并点击。",
+        "警卫睁眼扫描（红色）时千万别移动鼠标/手指，否则按钮会瞬间逃回角落！"
+      ],
+      setup(api) {
+        api.narrate("第 19 关：123 木头人！警卫转头闭眼时靠近按钮，睁眼扫描时千万别动！", "👁️");
+
+        const guard = document.createElement("div");
+        guard.className = "guard-banner safe";
+        guard.textContent = "🙈 警卫背过身了（快移动！）";
+        api.content.appendChild(guard);
+
+        const btn = document.createElement("button");
+        btn.className = "target-btn green";
+        btn.textContent = "确认";
+        let corner = 0;
+        const corners = [
+          () => ({ x: api.sw() - 120, y: Math.round(api.sh() * 0.68) }),
+          () => ({ x: 24, y: Math.round(api.sh() * 0.68) }),
+          () => ({ x: api.sw() - 120, y: 88 })
+        ];
+        function placeCorner() {
+          const p = corners[corner % corners.length]();
+          btn.style.left = p.x + "px";
+          btn.style.top = p.y + "px";
+        }
+        placeCorner();
+        api.content.appendChild(btn);
+
+        let watching = false;
+        let caughtCount = 0;
+        let alive = true;
+        let timerId = null;
+        let lastMoveTime = 0;
+        let watchStartedAt = 0;
+
+        function toggleWatch() {
+          if (!alive) return;
+          watching = !watching;
+          if (watching) {
+            watchStartedAt = performance.now();
+            guard.className = "guard-banner danger";
+            guard.textContent = "👁️ 警卫正在扫描！别动！";
+            api.audio.tick();
+          } else {
+            guard.className = "guard-banner safe";
+            guard.textContent = "🙈 警卫没在看（快靠近！）";
+          }
+          const delay = watching ? (1100 + Math.random() * 650) : (1250 + Math.random() * 700);
+          timerId = setTimeout(toggleWatch, delay);
+        }
+        timerId = setTimeout(toggleWatch, 1300);
+
+        const onMove = (e) => {
+          const now = performance.now();
+          if (watching && now - watchStartedAt > 260 && now - lastMoveTime > 650) {
+            lastMoveTime = now;
+            caughtCount++;
+            corner++;
+            placeCorner();
+            const r = api.stage.getBoundingClientRect();
+            api.audio.alarm();
+            api.addMiss("抓到你动啦！按钮趁机瞬移逃跑了！", e.clientX - r.left, e.clientY - r.top, "抓到你了!");
+          }
+        };
+        api.stage.addEventListener("pointermove", onMove);
+        api.addCleanup(() => {
+          alive = false;
+          clearTimeout(timerId);
+          api.stage.removeEventListener("pointermove", onMove);
+        });
+
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (caughtCount === 0) api.unlock("red_light_pro");
+          const c = btnCenter(btn, api.stage);
+          api.win("潜行大师！木头人全场零破绽！", c.x, c.y);
+        });
+      }
+    },
+
+    // 20. 音量太小听不见（新关卡）
+    {
+      id: "whisper",
+      name: "音量太小听不见",
+      hints: [
+        "按钮被静音锁住了，而且音量滑块松手就会往下滑。",
+        "先取消勾选「静音锁定」，再把音量滑块一路拉到 90% 以上，等按钮变大喊出「确认！！！」立刻点它！"
+      ],
+      setup(api) {
+        api.narrate("第 20 关：按钮声音太小听不见你的点击！解除静音并把音量拉满！", "🔇");
+        const card = document.createElement("div");
+        card.className = "panel-box";
+        card.innerHTML = `
+          <div style="font-weight:900;font-size:15px;" id="volHead">🔇 当前按钮音量：0%</div>
+          <label class="tos-check"><input type="checkbox" id="muteLock" checked /> 🔒 静音锁定（开启中）</label>
+          <input type="range" id="volRange" min="0" max="100" value="0" class="vol-slider" disabled />
+          <div style="min-height:54px;display:flex;align-items:center;justify-content:center;">
+            <button class="target-btn gray static-btn" id="volBtn" style="transform:scale(0.75)">确认 (听不见)</button>
+          </div>
+        `;
+        card.addEventListener("click", (e) => e.stopPropagation());
+        api.content.appendChild(card);
+
+        const head = card.querySelector("#volHead");
+        const muteLock = card.querySelector("#muteLock");
+        const slider = card.querySelector("#volRange");
+        const btn = card.querySelector("#volBtn");
+
+        let ready = false;
+        let holding = false;
+
+        function syncUI() {
+          const val = Number(slider.value);
+          head.textContent = (val === 0 ? "🔇" : val < 90 ? "🔉" : "🔊") + ` 当前按钮音量：${val}%`;
+          if (val >= 90) {
+            ready = true;
+            btn.className = "target-btn green static-btn";
+            btn.textContent = "🔊 确认！！！";
+            btn.style.transform = "scale(1.12)";
+          } else {
+            ready = false;
+            btn.className = "target-btn gray static-btn";
+            btn.textContent = val > 40 ? "确认 (再大声点)" : "确认 (听不见)";
+            btn.style.transform = `scale(${(0.75 + (val / 100) * 0.25).toFixed(2)})`;
+          }
+        }
+
+        muteLock.addEventListener("change", () => {
+          slider.disabled = muteLock.checked;
+          api.audio.click();
+          if (!muteLock.checked) {
+            api.narrate("静音锁定解除了！快把音量滑块拉满（小心它会偷偷滑回去）！", "🔊");
+          } else {
+            slider.value = "0";
+            syncUI();
+          }
+        });
+
+        slider.addEventListener("pointerdown", () => { holding = true; });
+        slider.addEventListener("pointerup", () => { holding = false; });
+        slider.addEventListener("input", syncUI);
+
+        const decayIv = setInterval(() => {
+          if (!holding && !muteLock.checked && Number(slider.value) > 0 && Number(slider.value) < 95) {
+            slider.value = String(Math.max(0, Number(slider.value) - 5));
+            syncUI();
+          }
+        }, 180);
+        api.addCleanup(() => clearInterval(decayIv));
+
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const c = btnCenter(btn, api.stage);
+          if (!ready) {
+            api.addMiss("喂？听不见！先把静音勾掉，再把音量拉到 90% 以上！", c.x, c.y, "听不见!");
+          } else {
+            api.win("震耳欲聋！全场都听见你点确认了！", c.x, c.y);
+          }
+        });
+      }
+    },
+
+    // 21. 假装 404 页面（新关卡）
+    {
+      id: "fake404",
+      name: "假装 404 崩溃",
+      hints: [
+        "这只是按钮伪装出来的假 404 页面，刷新按钮是没用的。",
+        "试着猛点那个巨大的「404」大字 3 次，把假牌子敲碎，藏在后面的真按钮就会掉出来！"
+      ],
+      setup(api) {
+        api.narrate("第 21 关：糟糕！页面 404 了，按钮不见了？！等等…真的崩溃了吗？", "💀");
+        const box = document.createElement("div");
+        box.className = "fake404-wrap";
+        box.innerHTML = `
+          <div class="fake404-code" id="code404" title="总觉得这几个字后面藏了东西…">404</div>
+          <div class="fake404-sub">Not Found · 确认按钮已离家出走</div>
+          <button class="mini" id="fakeRefresh">↻ 刷新页面</button>
+          <div id="dropSlot" style="min-height:54px;display:flex;align-items:center;justify-content:center;"></div>
+        `;
+        box.addEventListener("click", (e) => e.stopPropagation());
+        api.content.appendChild(box);
+
+        const codeEl = box.querySelector("#code404");
+        const refreshBtn = box.querySelector("#fakeRefresh");
+        const dropSlot = box.querySelector("#dropSlot");
+        let hits = 0;
+        let broken = false;
+
+        refreshBtn.addEventListener("click", () => {
+          const c = btnCenter(refreshBtn, api.stage);
+          api.addMiss("刷新也没用！仔细看看上面那个超大号「404」，是不是有点可疑？", c.x, c.y, "刷新无效!");
+        });
+
+        codeEl.addEventListener("click", () => {
+          if (broken) return;
+          hits++;
+          const c = btnCenter(codeEl, api.stage);
+          api.audio.glassCrack();
+          api.fx.shake();
+          if (hits === 1) {
+            codeEl.style.transform = "rotate(-4deg)";
+            api.fx.floatText(c.x, c.y - 10, "咔嚓！松动了！", "hit");
+            api.narrate("哎哟！404 牌子晃了一下，再敲两下试试！", "😲");
+          } else if (hits === 2) {
+            codeEl.style.transform = "rotate(7deg) scale(0.95)";
+            api.fx.floatText(c.x, c.y - 10, "裂开了！再敲一下！", "hit");
+          } else {
+            broken = true;
+            codeEl.textContent = "💥 200 OK";
+            codeEl.style.transform = "rotate(0deg)";
+            codeEl.style.color = "var(--green)";
+            api.unlock("fourth_wall");
+            api.narrate("假 404 牌子被你砸碎了！按钮灰头土脸地掉了出来！", "😂");
+            dropSlot.innerHTML = `<button class="target-btn green static-btn" id="real404Btn">确认</button>`;
+            dropSlot.querySelector("#real404Btn").addEventListener("click", (e) => {
+              const bc = btnCenter(e.currentTarget, api.stage);
+              api.win("打破第四面墙！休想用 404 糊弄我！", bc.x, bc.y);
+            });
+          }
+        });
+      }
+    },
+
+    // 22. 终极 Boss 战：按钮之王
     {
       id: "boss",
       name: "终极 Boss · 按钮之王",
@@ -1170,7 +1659,7 @@
       setup(api) {
         const MAX_HP = 8;
         let hp = MAX_HP;
-        api.narrate("最终关：按钮彻底怒了！它戴上皇冠化身【按钮之王】，连续命中 8 次击败它！", "👑");
+        api.narrate("第 22 关（最终关）：按钮彻底怒了！它戴上皇冠化身【按钮之王】，连续命中 8 次击败它！", "👑");
 
         const hud = document.createElement("div");
         hud.className = "boss-hud";
@@ -1282,7 +1771,7 @@
             boss.textContent = "🏳️ 我认输！";
             api.unlock("boss_slayer");
             api.fx.confetti(c.x, c.y, 48);
-            api.win("按钮之王举白旗投降！你征服了全部 16 关！", c.x, c.y);
+            api.win("按钮之王举白旗投降！你征服了全部 22 关！", c.x, c.y);
             return;
           }
 
